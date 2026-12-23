@@ -2,6 +2,7 @@
 # Runs when a release to Prod changes worker/, or by hand: Actions -> Deploy contact form -> Run workflow.
 # Needs three repository secrets (Settings -> Secrets and variables -> Actions):
 #   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and RESEND_API_KEY.
+# A fourth, LEADS_SHEET_URL, is optional: the lead sheet's web app address (README, "Lead sheet").
 name: Deploy contact form
 
 on:
@@ -46,7 +47,7 @@ jobs:
             exit 1
           fi
       - name: Test the Worker
-        run: node --test worker/test/worker.test.mjs
+        run: node --test worker/test/*.test.mjs
       - name: Deploy to Cloudflare
         working-directory: worker
         env:
@@ -60,3 +61,20 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
         run: printf '%s' "$RESEND_API_KEY" | npx --yes "$WRANGLER" secret put RESEND_API_KEY
+      - name: Give the Worker the lead sheet's address
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          LEADS_SHEET_URL: ${{ secrets.LEADS_SHEET_URL }}
+        run: |
+          LEADS_SHEET_URL="$(printf '%s' "$LEADS_SHEET_URL" | tr -d '[:space:]')"   # forgive a stray space or line break
+          if [ -z "$LEADS_SHEET_URL" ]; then
+            echo "No LEADS_SHEET_URL secret, so messages aren't saved to a lead sheet."
+            exit 0
+          fi
+          if ! printf '%s' "$LEADS_SHEET_URL" | grep -Eq '^https://script\.google\.com/(a/macros/[^/]+|macros)/s/[A-Za-z0-9_-]+/exec$'; then
+            echo "::error::LEADS_SHEET_URL should be the web app address from Apps Script (Deploy -> Manage deployments), ending in /exec."
+            exit 1
+          fi
+          printf '%s' "$LEADS_SHEET_URL" | npx --yes "$WRANGLER" secret put LEADS_SHEET_URL

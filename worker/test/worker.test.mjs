@@ -1,5 +1,5 @@
-// Tests for the contact form's mail route. Resend is replaced by a stand-in that records each email.
-// Run: node --test worker/test/worker.test.mjs
+// Tests for the contact form's mail route. Resend and the lead sheet are replaced by stand-ins that
+// record what they're sent. Run: node --test worker/test/*.test.mjs
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -15,13 +15,25 @@ const vars = Object.fromEntries(
   [...read("../wrangler.toml").split(/^\[vars\]$/m)[1].split(/^\[/m)[0].matchAll(/^(\w+)\s*=\s*"([^"]*)"/gm)].map((m) => [m[1], m[2]]),
 );
 const env = { ...vars, RESEND_API_KEY: "re_test_key" };
+const SHEET = "https://script.google.com/macros/s/test-deployment/exec";
+const withSheet = { ...env, LEADS_SHEET_URL: SHEET };
 
 let sent; // the emails "sent" in the current test
 let reply; // how the stand-in Resend answers: (n) => [status, body] for the nth email
+let saved; // the messages posted to the stand-in lead sheet
+let sheetReply; // how the stand-in lead sheet answers: () => Response
+let background; // work the Worker left running after it answered (ctx.waitUntil)
 beforeEach(() => {
   sent = [];
   reply = (n) => [200, { id: `email-${n}` }];
+  saved = [];
+  sheetReply = () => Response.json({ ok: true });
+  background = [];
   globalThis.fetch = async (url, init) => {
+    if (url === SHEET) {
+      saved.push({ headers: init.headers, ...JSON.parse(init.body) });
+      return sheetReply();
+    }
     assert.equal(url, "https://api.resend.com/emails");
     sent.push({ headers: init.headers, ...JSON.parse(init.body) });
     const [status, body] = reply(sent.length);
@@ -40,8 +52,9 @@ function post(body, { origin = "https://itsigni.com", ip = `203.0.113.${++ipCoun
 const good = { name: "Priya Raman", email: "priya@example.com", link: "instagram.com/priya", topic: "A collaboration", message: "Hi!\n\nLoved the B-sides. Shall we make something?" };
 // The emails as text a person reads: long words are split into inline blocks so they can wrap.
 const joined = (html) => html.replace(/<span style="display:inline-block;[^"]*">([^<]*)<\/span>/g, "$1");
-const call = async (request) => {
-  const res = await handle(request, env);
+const ctx = { waitUntil: (task) => background.push(task) };
+const call = async (request, settings = env, now) => {
+  const res = await handle(request, settings, ctx, now);
   return { res, body: await res.json().catch(() => null) };
 };
 
@@ -231,6 +244,95 @@ test("one visitor can send 3 messages in 10 minutes", async () => {
   assert.match(body.message, /wait a few minutes, or email hello@itsigni\.com/);
   assert.equal(res.headers.get("Retry-After"), "600");
   assert.equal((await call(post(good, { ip: "198.51.100.8" }))).res.status, 200, "other visitors aren't affected");
-  const later = await handle(post(good, { ip }), env, Date.now() + 11 * 60 * 1000);
+  const later = await handle(post(good, { ip }), env, ctx, Date.now() + 11 * 60 * 1000);
   assert.equal(later.status, 200, "the limit wears off");
+});
+
+/* ---------- The lead sheet ---------- */
+
+test("with a lead sheet set up, each message is saved there too, in the background", async () => {
+  const { res, body } = await call(post(good), withSheet, Date.UTC(2026, 11, 23, 10, 30));
+  assert.equal(res.status, 200);
+  assert.deepEqual(body, { success: true, confirmation: true });
+  assert.equal(sent.length, 2, "both emails still go");
+  assert.equal(background.length, 1);
+  assert.equal(await background[0], true);
+  const [{ headers, ...lead }] = saved;
+  assert.equal(headers["Content-Type"], "application/json");
+  assert.deepEqual(lead, {
+    sentAt: "2026-12-23T10:30:00.000Z",
+    name: "Priya Raman",
+    email: "priya@example.com",
+    link: "instagram.com/priya",
+    topic: "A collaboration",
+    message: "Hi!\n\nLoved the B-sides. Shall we make something?",
+    linkUrl: "https://instagram.com/priya",
+  });
+
+  await call(post({ ...good, link: "javascript:alert(1)" }), withSheet);
+  assert.equal(saved[1].link, "javascript:alert(1)");
+  assert.equal(saved[1].linkUrl, "", "only web addresses become links");
+});
+
+test("the visitor's reply doesn't wait for the lead sheet", async () => {
+  let answer;
+  sheetReply = () => new Promise((resolve) => { answer = resolve; });
+  const { res } = await call(post(good), withSheet);
+  assert.equal(res.status, 200);
+  assert.equal(saved.length, 1, "the sheet was already asked");
+  answer(Response.json({ ok: true }));
+  assert.equal(await background[0], true);
+});
+
+test("if the lead sheet fails, the form still works and the log says why, without the message", async () => {
+  const signIn = () => {
+    const res = new Response("<html>Sign in</html>", { headers: { "Content-Type": "text/html" } });
+    Object.defineProperty(res, "url", { value: "https://accounts.google.com/v3/signin/identifier?continue=x" });
+    return res;
+  };
+  const cases = [
+    [() => Response.json({ ok: false, error: "not_set_up" }), { event: "sheet_error", status: 200, code: "not_set_up" }],
+    [() => Response.json({ ok: false, error: "failed", detail: "Service Spreadsheets failed" }), { event: "sheet_error", status: 200, code: "failed", detail: "Service Spreadsheets failed" }],
+    [signIn, { event: "sheet_error", status: 200, code: "sign_in_required" }],
+    [() => new Response("<html>Oops</html>", { status: 500 }), { event: "sheet_error", status: 500, code: "unexpected_reply" }],
+    [() => Response.json(null), { event: "sheet_error", status: 200, code: "unexpected_reply" }],
+    [() => { throw new TypeError("fetch failed"); }, { event: "sheet_unreachable", error: "TypeError" }],
+  ];
+  const logs = [];
+  const log = console.log;
+  console.log = (line) => logs.push(line);
+  try {
+    for (const [answer, expected] of cases) {
+      sheetReply = answer;
+      background = [];
+      const { res, body } = await call(post(good), withSheet);
+      assert.equal(res.status, 200);
+      assert.deepEqual(body, { success: true, confirmation: true });
+      assert.equal(await background[0], false);
+      assert.deepEqual(JSON.parse(logs.at(-1)), expected);
+    }
+  } finally {
+    console.log = log;
+  }
+  assert.doesNotMatch(logs.join("\n"), /script\.google|test-deployment|Priya|priya@|B-sides|instagram/);
+});
+
+test("a message is saved even when your email fails, but never for bots, bad forms or floods", async () => {
+  reply = () => [403, { name: "validation_error", message: "The itsigni.com domain is not verified." }];
+  assert.equal((await call(post(good), withSheet)).res.status, 502, "the site then sends it through its backup");
+  assert.equal(saved.length, 1);
+
+  reply = (n) => [200, { id: `email-${n}` }];
+  await call(post({ ...good, _gotcha: "http://spam.example" }), withSheet);
+  await call(post({ ...good, email: "priya@" }), withSheet);
+  const ip = "198.51.100.20";
+  for (let i = 0; i < 4; i++) await call(post(good, { ip }), withSheet);
+  assert.equal(saved.length, 1 + 3, "only the 3 messages the limit lets through");
+});
+
+test("without a lead sheet, messages only go to Resend", async () => {
+  await call(post(good));
+  assert.equal(sent.length, 2);
+  assert.equal(saved.length, 0);
+  assert.equal(background.length, 0);
 });

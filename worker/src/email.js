@@ -22,7 +22,8 @@ const MONO = "'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace";
 const LABEL = `font:600 11px/1.4 ${MONO};letter-spacing:0.12em;text-transform:uppercase;color:${C.muted};`;
 
 const esc = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const linkify = (url) => (/^https?:\/\/\S+$/i.test(url) ? url : /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(url) ? `https://${url}` : "");
+// A link typed into the form as a web address to open, or "" when it isn't one.
+export const linkify = (url) => (/^https?:\/\/\S+$/i.test(url) ? url : /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(url) ? `https://${url}` : "");
 const toneOf = (topic) => TONES[Math.max(0, TOPICS.indexOf(topic)) % TONES.length];
 
 // Email apps such as Zoho drop CSS like word-break, so a long word or link would push the card
