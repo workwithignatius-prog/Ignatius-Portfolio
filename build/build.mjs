@@ -36,6 +36,9 @@ const ASSET_VERSION = createHash("sha1")
   .slice(0, 10);
 // Accent colours a post can ask for in its front matter; they map to the site's --c0…--c5 tones.
 const ACCENTS = ["red", "blue", "yellow", "green", "orange", "teal"];
+// The card link previews show for the main pages; a post shows its own cover.
+const SHARE_CARD = "assets/og-card.jpg";
+const shareCardSize = imageSize(SHARE_CARD);
 
 marked.use({ gfm: true });
 
@@ -90,6 +93,8 @@ function renderPage(rel, posts) {
     postsList: postListHtml(posts, root),
     postsTags: tagFilterHtml(posts),
   };
+  vars.ogImageTags = ogImageTags(vars);
+  vars.jsonLd = jsonLd(pageData(vars));
   return substitute(resolveIncludes(body, rel), vars, rel);
 }
 
@@ -102,7 +107,14 @@ function renderPost(rel, layout, post, newer, older) {
     title: post.title,
     description: post.excerpt,
     ogType: "article",
-    ogImage: post.cover && !/^https?:/.test(post.cover) ? `${SITE_URL}/${post.cover}` : post.cover || `${SITE_URL}/assets/me.jpg`,
+    ...(post.cover
+      ? {
+          ogImage: /^https?:/.test(post.cover) ? post.cover : `${SITE_URL}/${post.cover}`,
+          ogImageW: post.coverSize ? String(post.coverSize.w) : "",
+          ogImageH: post.coverSize ? String(post.coverSize.h) : "",
+          ogImageAlt: post.coverAlt || post.title,
+        }
+      : {}),
     dateISO: post.date.toISOString().slice(0, 10),
     dateLabel: formatDate(post.date),
     readingTime: String(post.readingTime),
@@ -125,6 +137,8 @@ function renderPost(rel, layout, post, newer, older) {
       older ? `<a class="post-nav__link post-nav__link--older" href="${root}blog/${older.slug}"><span class="mono">Older</span><b>${esc(older.title)}</b></a>` : "<span></span>",
     ].join(""),
   };
+  vars.ogImageTags = ogImageTags(vars);
+  vars.jsonLd = jsonLd(postData(post, vars));
   return substitute(resolveIncludes(layout, "_layouts/post.html"), vars, rel);
 }
 
@@ -165,13 +179,19 @@ function baseVars(rel, root) {
     urlEncoded: encodeURIComponent(url),
     siteUrl: SITE_URL,
     ogType: "website",
-    ogImage: `${SITE_URL}/assets/me.jpg`,
+    // The share card that link previews show (drawn from build/og-card.html).
+    ogImage: `${SITE_URL}/${SHARE_CARD}`,
+    ogImageW: shareCardSize ? String(shareCardSize.w) : "",
+    ogImageH: shareCardSize ? String(shareCardSize.h) : "",
+    ogImageAlt: `${data.name}, a.k.a. ${data.handle}: ${data.headline}`,
     robots: DEV ? "noindex, nofollow" : "index, follow",
     year: String(new Date().getFullYear()),
     v: ASSET_VERSION,
     photoSrc: assetUrl(data.photo || "assets/me.jpg", root),
-    photoSrcset,
     photoSet: photoSrcset ? ` srcset="${esc(photoSrcset)}"` : "",
+    // The photo is part of the page itself, so phones start loading it straight away.
+    heroPhoto: photoHtml(root, "(max-width: 403px) 62vw, (max-width: 760px) 250px, (max-width: 900px) 270px, 360px"),
+    aboutPhoto: photoHtml(root, "(max-width: 392px) calc(100vw - 32px), (max-width: 860px) 360px, 420px"),
     name: data.name,
     role: data.role,
     location: data.location,
@@ -189,6 +209,70 @@ function baseVars(rel, root) {
       : "You can email me directly or use the form below.",
     devBadge: DEV ? `<p class="dev-badge mono">Dev preview · drafts visible · not live</p>` : "",
   };
+}
+
+/* ---------- Link previews and structured data ---------- */
+
+// og:image with its size and a description, so previews can draw it straight away.
+function ogImageTags(v) {
+  const tags = [`<meta property="og:image" content="${esc(v.ogImage)}">`];
+  if (v.ogImageW && v.ogImageH) {
+    tags.push(`<meta property="og:image:width" content="${esc(v.ogImageW)}">`, `<meta property="og:image:height" content="${esc(v.ogImageH)}">`);
+  }
+  if (v.ogImageAlt) tags.push(`<meta property="og:image:alt" content="${esc(v.ogImageAlt)}">`);
+  return tags.join("\n");
+}
+
+// Tells search engines who the site is about (schema.org JSON-LD), from content.js.
+function person() {
+  const place = [data.city, data.region].filter(Boolean).join(", ") || data.location;
+  const sameAs = (data.socials || []).map((s) => s.url).filter((u) => /^https?:\/\//.test(u || ""));
+  return {
+    "@type": "Person",
+    "@id": `${SITE_URL}/#person`,
+    name: data.name,
+    ...(data.handle ? { alternateName: data.handle } : {}),
+    url: `${SITE_URL}/`,
+    ...(data.photo ? { image: `${SITE_URL}/${data.photo.replace(/^\//, "")}` } : {}),
+    ...(data.metaDescription ? { description: data.metaDescription } : {}),
+    ...(place ? { homeLocation: { "@type": "Place", name: place } } : {}),
+    ...(sameAs.length ? { sameAs } : {}),
+  };
+}
+
+// The home page names the site and its owner; About is their profile page. Other pages have none.
+function pageData(v) {
+  const who = { "@id": `${SITE_URL}/#person` };
+  if (v.page === "home") {
+    const site = { "@type": "WebSite", "@id": `${SITE_URL}/#website`, url: `${SITE_URL}/`, name: data.name, inLanguage: "en", publisher: who };
+    if (data.handle) site.alternateName = data.handle;
+    return { "@context": "https://schema.org", "@graph": [site, person()] };
+  }
+  if (v.page === "about") {
+    return { "@context": "https://schema.org", "@graph": [{ "@type": "ProfilePage", url: v.url, name: v.pageTitle, mainEntity: who }, person()] };
+  }
+  return null;
+}
+
+function postData(post, v) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    headline: post.title,
+    description: post.excerpt,
+    ...(post.cover ? { image: [v.ogImage] } : {}),
+    datePublished: v.dateISO,
+    author: { "@type": "Person", name: data.name, url: `${SITE_URL}/` },
+    mainEntityOfPage: { "@type": "WebPage", "@id": v.url },
+    url: v.url,
+    inLanguage: "en",
+    ...(post.tags.length ? { keywords: post.tags.join(", ") } : {}),
+  };
+}
+
+// A JSON-LD script tag, safe to put in the page ("<" can't end the script early).
+function jsonLd(obj) {
+  return obj ? `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, "\\u003c")}</script>` : "";
 }
 
 /* ---------- Templates ---------- */
@@ -394,8 +478,10 @@ function postCard(post, root, i, featured = false, level = 3) {
     ? "(max-width: 640px) calc(100vw - 32px), 560px"
     : "(max-width: 640px) calc(100vw - 32px), (max-width: 1000px) calc(50vw - 40px), 400px";
   const dims = post.coverSize ? ` width="${post.coverSize.w}" height="${post.coverSize.h}"` : "";
+  // The featured card opens the blog page, so its photo loads first; the rest wait until they're near.
+  const load = featured ? ' fetchpriority="high"' : ' loading="lazy" decoding="async"';
   const media = post.cover
-    ? `<img src="${esc(assetUrl(post.cover, root))}"${srcsetAttr(post.cover, root, sizes)}${dims} alt="" loading="lazy" decoding="async"${pos}>`
+    ? `<img src="${esc(assetUrl(post.cover, root))}"${srcsetAttr(post.cover, root, sizes)}${dims} alt=""${load}${pos}>`
     : `<span class="post-card__mark" aria-hidden="true">${esc(post.title.trim().charAt(0).toUpperCase())}</span>`;
   return `
         <article class="post-card glow${featured ? " post-card--featured" : ""}" data-tags="${esc(post.tags.map((t) => t.toLowerCase()).join("|"))}" style="${tone(post, i)}">
@@ -519,6 +605,19 @@ function srcsetFor(rel, root) {
   const list = copies.map((c) => `${root}${dir}/${c.file} ${c.w}w`);
   if (copies[copies.length - 1].w < size.w) list.push(`${root}${clean} ${size.w}w`);
   return list.join(", ");
+}
+
+// The portrait <img> for the home and About pages, loaded first; the monogram when there's no photo.
+function photoHtml(root, sizes) {
+  if (!data.photo) return `<span class="portrait__fallback" aria-hidden="true">${esc(monogram())}</span>`;
+  const size = imageSize(data.photo);
+  return `<img src="${esc(assetUrl(data.photo, root))}"${srcsetAttr(data.photo, root, sizes)} alt="${esc(data.name)}"${
+    size ? ` width="${size.w}" height="${size.h}"` : ""
+  } fetchpriority="high">`;
+}
+
+function monogram() {
+  return (data.name || data.handle || "").slice(0, 2).toUpperCase();
 }
 
 // srcset and sizes attributes for an <img>, or "" without copies.

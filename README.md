@@ -32,6 +32,9 @@ The site lives at **itsigni.com**; www.itsigni.com and the old github.io address
 | Page layouts | `site/*.html`, shared pieces in `site/_partials/`, the post layout in `site/_layouts/post.html` |
 | Styles and scripts | `site/styles.css`, `site/script.js` |
 | Favicon (the icon in browser tabs) | `site/assets/favicon.svg` on weekdays; `site/assets/favicon-weekend.svg`, the disco star, on Saturdays and Sundays. A line in `site/_partials/head.html` switches them by the visitor's own day |
+| Fonts | `site/assets/fonts/`: Syne, Plus Jakarta Sans and JetBrains Mono, served from the site itself (no Google Fonts request) |
+| Link preview card (what WhatsApp, LinkedIn and others show for the main pages) | `site/assets/og-card.jpg`, drawn from `build/og-card.html` (how to redraw it is at the top of that file). A blog post shows its own cover instead |
+| What search engines read about you (structured data) | Made by `build/build.mjs` from `site/content.js`: the home page names you and the site, About is your profile page, and each post is marked as a blog post |
 
 Settings at the top of `site/content.js`:
 

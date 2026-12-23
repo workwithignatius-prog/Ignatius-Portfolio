@@ -53,22 +53,17 @@
     gym: '<svg viewBox="0 0 24 24"><g class="st-lift"><path d="M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/></g></svg>',
   };
 
-  /* Adds the photo to a frame; keeps the monogram if the file is missing. */
+  /* The build puts the photo in the page so it loads straight away. If the file is missing, the
+     frame shows a monogram instead of a broken image. */
   function mountPhoto(frame) {
-    if (!frame || !data.photo) return;
-    const img = new Image();
-    img.alt = data.name;
-    img.decoding = "async";
-    // Smaller copies of the photo, listed by the build when they exist.
-    if (frame.dataset.srcset) {
-      img.sizes = frame.dataset.sizes || "100vw";
-      img.srcset = frame.dataset.srcset;
-    }
-    img.onload = () => {
-      frame.querySelector(".portrait__fallback")?.remove();
-      frame.appendChild(img);
+    const img = frame?.querySelector("img");
+    if (!img) return;
+    const monogram = () => {
+      img.remove();
+      frame.insertAdjacentHTML("afterbegin", `<span class="portrait__fallback" aria-hidden="true">${esc((data.name || data.handle || "").slice(0, 2).toUpperCase())}</span>`);
     };
-    img.src = asset(data.photo);
+    if (img.complete && !img.naturalWidth) monogram();
+    else img.addEventListener("error", monogram, { once: true });
   }
 
   /* ---------- Shared on every page ---------- */
@@ -141,10 +136,10 @@
       .map((p, i) => {
         const art = ICONS[p.art] ? p.art : "music";
         const cover = p.cover
-          ? `<img class="album__img" src="${esc(asset(p.cover))}" alt="" loading="lazy">`
-          : `<span class="album__vol mono">Vol. ${pad(i + 1)}</span>
-             <span class="album__artist mono">itsigni</span>
-             <span class="album__icon">${ICONS[art]}</span>
+          ? `<img class="album__img" src="${esc(asset(p.cover))}" alt="${esc(p.title)}" loading="lazy">`
+          : `<span class="album__vol mono" aria-hidden="true">Vol. ${pad(i + 1)}</span>
+             <span class="album__artist mono" aria-hidden="true">itsigni</span>
+             <span class="album__icon" aria-hidden="true">${ICONS[art]}</span>
              <span class="album__name">${esc(p.title)}</span>`;
         const inner = `
             <span class="album__vinyl"><span class="album__label"></span></span>
@@ -153,7 +148,8 @@
             </span>`;
         const sleeve = p.link
           ? `<a class="album__sleeve" href="${esc(p.link)}" target="_blank" rel="noopener" data-cursor="Open">${inner}</a>`
-          : `<button class="album__sleeve" type="button" aria-pressed="false" aria-label="Spin the ${esc(p.title)} record" data-cursor="Play">${inner}</button>`;
+          : // Its name is the title on the sleeve, so voice control can press it by what it says.
+            `<button class="album__sleeve" type="button" aria-pressed="false" data-cursor="Play"><span class="sr-only">Spin the</span>${inner}<span class="sr-only">record</span></button>`;
         return `
         <article class="album reveal" style="${tone(i)}">
           ${sleeve}
@@ -428,9 +424,18 @@
     }
   }
 
+  // The page's own address (its canonical link), without anything a visitor's link added to it.
+  const pageUrl = () => $('link[rel="canonical"]')?.href || location.href;
+
   function initCopy() {
     $$("[data-copy-email]").forEach((b) => b.addEventListener("click", () => copyText(data.email, "✓ Email copied")));
-    $$("[data-copy-link]").forEach((b) => b.addEventListener("click", () => copyText(location.href, "✓ Link copied")));
+    $$("[data-copy-link]").forEach((b) => b.addEventListener("click", () => copyText(pageUrl(), "✓ Link copied")));
+    // Phones (and some computers) can hand the link to any app through their own share sheet.
+    if (!navigator.share) return;
+    $$("[data-native-share]").forEach((b) => {
+      b.hidden = false;
+      b.addEventListener("click", () => navigator.share({ title: document.title, url: pageUrl() }).catch(() => {}));
+    });
   }
 
   /* ---------- Contact form ---------- */
