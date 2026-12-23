@@ -2,12 +2,14 @@
 //
 // The site's contact form posts here. Each message is emailed to hello@itsigni.com from
 // no-reply@itsigni.com, with Reply-To set to the visitor, and the visitor gets a short thank-you
-// from the same address, with Reply-To set to hello@itsigni.com. Resend sends both.
+// from the same address, with Reply-To set to hello@itsigni.com. Resend sends both. Each message is
+// also saved as a row in the lead sheet, a Google Sheet (see worker/lead-sheet.gs), when one is set up.
 //
 // Settings are the [vars] in wrangler.toml. The Resend API key is the Worker secret RESEND_API_KEY,
-// which the deploy workflow copies from the GitHub secret of the same name.
+// and the lead sheet's web app address is the Worker secret LEADS_SHEET_URL. The deploy workflow
+// copies both from the GitHub secrets of the same names.
 
-import { renderOwnerEmail, renderThankYouEmail } from "./email.js";
+import { linkify, renderOwnerEmail, renderThankYouEmail } from "./email.js";
 
 const MAX = { name: 80, email: 254, link: 200, topic: 60, message: 5000 };
 const MAX_BODY = 32 * 1024; // characters: far more than the longest message the form allows
@@ -20,10 +22,10 @@ const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u202
 const recent = new Map();
 
 export default {
-  fetch: (request, env) => handle(request, env),
+  fetch: (request, env, ctx) => handle(request, env, ctx),
 };
 
-export async function handle(request, env, now = Date.now()) {
+export async function handle(request, env, ctx, now = Date.now()) {
   const origin = request.headers.get("Origin") || "";
   const allowed = String(env.ORIGINS || "").split(/[\s,]+/).filter(Boolean).includes(origin);
   const cors = allowed ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {};
@@ -66,6 +68,9 @@ export async function handle(request, env, now = Date.now()) {
   if (tooMany(ip, now)) {
     return fail(429, `You've sent a few messages in a row. Please wait a few minutes, or email ${env.TO}.`, {}, { "Retry-After": "600" });
   }
+
+  // The lead sheet gets its copy in the background: the visitor's reply doesn't wait for it.
+  if (env.LEADS_SHEET_URL) ctx.waitUntil(saveLead(env.LEADS_SHEET_URL, entry, now));
 
   const owner = renderOwnerEmail({ ...entry, sentAt: new Date(now) });
   const delivered = await send(env, { from: env.FROM, to: [env.TO], reply_to: entry.email, subject: owner.subject, html: owner.html, text: owner.text });
@@ -145,4 +150,30 @@ async function send(env, mail) {
     console.log(JSON.stringify({ event: "resend_error", status: res.status, name: data.name, message: data.message }));
     return { ok: false, code: data.name || `http_${res.status}` };
   }
+}
+
+/* ---------- The lead sheet ---------- */
+
+// Adds the message to the lead sheet: a Google Sheet whose script (worker/lead-sheet.gs) runs as a
+// web app at LEADS_SHEET_URL. Returns true once the row is in. A failure only shows in the logs,
+// without the address or anything the visitor wrote; the emails go out either way.
+async function saveLead(url, entry, now) {
+  const lead = { sentAt: new Date(now).toISOString(), ...entry, linkUrl: entry.link ? linkify(entry.link) : "" };
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(lead),
+      signal: AbortSignal.timeout(25000),
+    });
+    const data = (await res.json().catch(() => null)) || {};
+    if (data.ok === true) return true;
+    // Google answers with its sign-in page when the web app isn't open to "Anyone".
+    const code = data.error || (/^https:\/\/accounts\.google\.com\//.test(res.url || "") ? "sign_in_required" : "unexpected_reply");
+    const detail = typeof data.detail === "string" ? data.detail.slice(0, 200) : undefined;
+    console.log(JSON.stringify({ event: "sheet_error", status: res.status, code, detail }));
+  } catch (err) {
+    console.log(JSON.stringify({ event: "sheet_unreachable", error: err.name }));
+  }
+  return false;
 }
