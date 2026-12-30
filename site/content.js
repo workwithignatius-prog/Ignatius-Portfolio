@@ -99,6 +99,28 @@ window.PORTFOLIO = {
     },
   ],
 
+  // "Apps I built" on the home page, in this order. To add one, copy a block and change the text.
+  // cover: a picture in site/assets/apps/ (8:5, SVG or JPG); without one the card shows the first letter.
+  // Leave the list empty to hide the section.
+  apps: [
+    {
+      title: "Life Wheel",
+      description: "Tap a few answers, mark eight parts of your life and get one small promise for the year. In Tanglish and English.",
+      tags: ["Self-check", "2 minutes"],
+      cover: "assets/apps/life-wheel.svg",
+      accent: "red",
+      url: "https://lifewheel.itsigni.com/?s=portfolio",
+    },
+    {
+      title: "Find Your Ikigai",
+      description: "Twelve simple questions that map what you love, what you're good at and the careers that fit you.",
+      tags: ["Career", "12 questions"],
+      cover: "assets/apps/ikigai.svg",
+      accent: "blue",
+      url: "https://workwithignatius-prog.github.io/IKIGAI/",
+    },
+  ],
+
   // The intro line under the hero. Wrap words in *stars* to colour them.
   statement:
     "Think of this site as a record. The day job is *side A.* Everything I love making is on the *B-side,* so flip it over and hit play.",
