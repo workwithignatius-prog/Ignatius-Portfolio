@@ -514,6 +514,9 @@ h1, h2, h3 { text-wrap: balance; }
 .filter[aria-pressed="true"] { color: var(--paper); background: var(--ink); border-color: var(--ink); }
 
 .post-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+/* Apps: two sit side by side, and more fill the row as they are added */
+.app-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.app-grid .post-card__media { aspect-ratio: 8 / 5; }
 .post-grid--list .post-card--featured { grid-column: span 2; }
 .post-card { position: relative; border-radius: 26px; background: var(--card); border: 1px solid var(--line); overflow: hidden; }
 .post-card__link { display: flex; flex-direction: column; height: 100%; color: inherit; }

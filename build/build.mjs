@@ -90,6 +90,7 @@ function renderPage(rel, posts) {
     ...meta,
     pageTitle: meta.title || data.name,
     postsLatest: latestPostsHtml(posts, root),
+    appsList: appsHtml(data.apps || [], root),
     postsList: postListHtml(posts, root),
     postsTags: tagFilterHtml(posts),
   };
@@ -308,6 +309,7 @@ function partial(name, from) {
 // One pass, so inserted values are never re-scanned. Unknown names fail the build.
 function substitute(html, vars, file) {
   html = html.replace(/<!--\s*posts:(latest|list|tags)\s*-->/g, (_, kind) => `{{{posts${kind[0].toUpperCase()}${kind.slice(1)}}}}`);
+  html = html.replace(/<!--\s*apps:list\s*-->/g, "{{{appsList}}}");
   return html.replace(/\{\{\{\s*(\w+)\s*\}\}\}|\{\{\s*(\w+)\s*\}\}/g, (match, raw, escaped) => {
     const key = raw || escaped;
     if (!(key in vars)) throw new Error(`${file}: unknown template variable {{${key}}}`);
@@ -510,6 +512,42 @@ function latestPostsHtml(posts, root) {
         <a class="link-arrow" href="${root}blog/">All posts <span aria-hidden="true">→</span></a>
       </header>
       <div class="post-grid">${posts.slice(0, 3).map((p, i) => postCard(p, root, i)).join("")}
+      </div>
+    </section>`;
+}
+
+/* The apps in site/content.js. Each card opens the app itself, in a new tab. */
+function appsHtml(apps, root) {
+  if (!apps.length) return "";
+  const card = (app, i) => {
+    if (!app.title || !/^https:\/\//.test(app.url || "")) throw new Error(`site/content.js: app ${i + 1} needs a title and a url that starts with https://`);
+    if (app.cover && !fs.existsSync(path.join(SRC, app.cover))) throw new Error(`site/content.js: no picture at site/${app.cover} for "${app.title}"`);
+    const media = app.cover
+      ? `<img src="${esc(root + app.cover)}" width="800" height="500" alt="" loading="lazy" decoding="async">`
+      : `<span class="post-card__mark" aria-hidden="true">${esc(app.title.trim().charAt(0).toUpperCase())}</span>`;
+    return `
+        <article class="post-card glow" style="${tone(app, i)}">
+          <a class="post-card__link" href="${esc(app.url)}" target="_blank" rel="noopener" data-cursor="Try it">
+            <div class="post-card__media">${media}</div>
+            <div class="post-card__body">
+              <ul class="post-card__tags">${(app.tags || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+              <h3 class="post-card__title">${esc(app.title)}</h3>
+              <p class="post-card__excerpt">${esc(app.description || "")}</p>
+              <p class="post-card__meta mono">Open the app <span aria-hidden="true">↗</span></p>
+            </div>
+          </a>
+        </article>`;
+  };
+  return `
+  <section class="section" id="apps">
+      <header class="section__head">
+        <div>
+          <p class="label">Try them</p>
+          <h2 class="reveal" data-scramble>Apps I built</h2>
+        </div>
+        <p class="section__note">Small, free apps I made. They open right in your browser.</p>
+      </header>
+      <div class="post-grid app-grid">${apps.map(card).join("")}
       </div>
     </section>`;
 }
