@@ -27,6 +27,7 @@ The site lives at **itsigni.com**; www.itsigni.com and the old github.io address
 | All page text: the hero, the intro, the quick chat, About, links | `site/content.js` |
 | "The B-sides" (music, film, design, content, calisthenics, gym) | `passions` in `site/content.js`. Each has a `story` for the liner notes; add a `cover` image or a `link` (Spotify, YouTube, Instagram…) to any of them |
 | Social links (hero, contact, footer) | `socials` in `site/content.js` |
+| "Apps I built" on the home page | `apps` in `site/content.js`; copy a block to add one. Pictures go in `site/assets/apps/` |
 | Blog posts | `site/blog/posts/` |
 | Images | `site/assets/` (blog images in `site/assets/blog/`) |
 | Page layouts | `site/*.html`, shared pieces in `site/_partials/`, the post layout in `site/_layouts/post.html` |
