@@ -117,7 +117,7 @@ window.PORTFOLIO = {
       tags: ["Career", "12 questions"],
       cover: "assets/apps/ikigai.svg",
       accent: "blue",
-      url: "https://workwithignatius-prog.github.io/IKIGAI/",
+      url: "https://ikigai.itsigni.com/",
     },
   ],
 
